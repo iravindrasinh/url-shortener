@@ -7,42 +7,20 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, HttpUrl
-from sqlalchemy import Column, Integer, String, create_engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, declarative_base, sessionmaker
+from sqlalchemy.orm import Session
 
+import database
+from models import Base, URL
+from schemas import URLRequest, URLResponse
 
-DATABASE_URL = "sqlite:///urls.db"
 CODE_ALPHABET = string.ascii_letters + string.digits
 FRONTEND_BUILD = Path(__file__).resolve().parent / "frontend" / "dist"
-
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
-SessionLocal = sessionmaker(bind=engine)
-Base = declarative_base()
-
-
-class URL(Base):
-    __tablename__ = "urls"
-
-    id = Column(Integer, primary_key=True, index=True)
-    original_url = Column(String, unique=True, nullable=False)
-    short_code = Column(String, unique=True, index=True, nullable=False)
-
-
-class URLRequest(BaseModel):
-    original_url: HttpUrl
-
-
-class URLResponse(BaseModel):
-    original_url: str
-    short_code: str
-    short_url: str
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(engine)
+    Base.metadata.create_all(database.engine)
     yield
 
 
@@ -72,11 +50,6 @@ def home():
     )
 
 
-def get_db():
-    with SessionLocal() as db:
-        yield db
-
-
 def generate_short_code(length: int = 6) -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(length))
 
@@ -90,7 +63,7 @@ def url_response(url: URL, request: Request) -> URLResponse:
 
 
 @app.post("/shorten", response_model=URLResponse)
-def create_short_url(payload: URLRequest, request: Request, db: Session = Depends(get_db)):
+def create_short_url(payload: URLRequest, request: Request, db: Session = Depends(database.get_db)):
     original_url = str(payload.original_url)
     matching_urls = db.query(URL).filter_by(original_url=original_url)
     existing = matching_urls.first()
@@ -115,12 +88,12 @@ def create_short_url(payload: URLRequest, request: Request, db: Session = Depend
 
 
 @app.get("/all", response_model=list[URLResponse])
-def get_all_urls(request: Request, db: Session = Depends(get_db)):
+def get_all_urls(request: Request, db: Session = Depends(database.get_db)):
     return [url_response(url, request) for url in db.query(URL).order_by(URL.id)]
 
 
 @app.get("/{short_code}")
-def redirect_to_original(short_code: str, db: Session = Depends(get_db)):
+def redirect_to_original(short_code: str, db: Session = Depends(database.get_db)):
     url = db.query(URL).filter_by(short_code=short_code).first()
     if url is None:
         raise HTTPException(status_code=404, detail="Short URL Not Found")
@@ -128,7 +101,7 @@ def redirect_to_original(short_code: str, db: Session = Depends(get_db)):
 
 
 @app.delete("/delete/{short_code}")
-def delete_url(short_code: str, db: Session = Depends(get_db)):
+def delete_url(short_code: str, db: Session = Depends(database.get_db)):
     url = db.query(URL).filter_by(short_code=short_code).first()
     if url is None:
         raise HTTPException(status_code=404, detail="URL Not Found")
