@@ -1,6 +1,5 @@
 import secrets
 import string
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -11,20 +10,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import database
-from models import Base, URL
+from models import URL
 from schemas import URLRequest, URLResponse
 
 CODE_ALPHABET = string.ascii_letters + string.digits
 FRONTEND_BUILD = Path(__file__).resolve().parent / "frontend" / "dist"
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    Base.metadata.create_all(database.engine)
-    yield
-
-
-app = FastAPI(title="URL Shortener API", lifespan=lifespan, openapi_url=None)
+app = FastAPI(title="URL Shortener API", openapi_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

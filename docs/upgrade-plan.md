@@ -32,9 +32,9 @@ Commit message — `refactor: separate URL persistence and API schemas with regr
 
 ### Day 2 — Move existing links to PostgreSQL (120 min)
 
-Work in `database.py`, `models.py`, `requirements.txt`, `alembic.ini`, `migrations/env.py`, `migrations/versions/` and `scripts/import_sqlite.py`. Back up the SQLite file with the app stopped. Configure a PostgreSQL connection from the environment, create an Alembic baseline and import into an empty test database. Replace startup table creation with explicit migrations once verified.
+Follow the [Day 2 setup and verification guide](day-02.md) for this checkout. The Day 1 startup commands below describe the earlier SQLite version.
 
-Check that every ID, destination and code matches. Verify a legacy redirect and the next generated ID. Rehearse rollback before switching the live connection. The current primary key also has a redundant index. Review indexes against the actual PostgreSQL queries.
+Revision `0001` creates the PostgreSQL schema. The one-time importer preserves IDs and codes and checks every link before committing. The primary key already has an index, so the baseline omits the redundant `ix_urls_id`.
 
 Commit message — `feat: migrate existing short links to PostgreSQL with Alembic`
 

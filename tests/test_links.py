@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 import database
 from main import app
+from models import Base
 
 
 @contextmanager
@@ -19,6 +20,7 @@ def isolated_client():
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )
     try:
+        Base.metadata.create_all(engine)
         with patch.object(database, "engine", engine):
             with TestClient(app, follow_redirects=False) as client:
                 yield client

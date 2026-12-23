@@ -1,10 +1,28 @@
-"""Database connection and one SQLAlchemy session per request."""
+"""PostgreSQL connection and one SQLAlchemy session per request."""
 
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
-DATABASE_URL = "sqlite:///urls.db"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+# The original Windows checkout already uses .env as its virtual environment.
+load_dotenv(Path(__file__).with_name(".env.local"), interpolate=False)
+
+
+def postgres_url(value: str):
+    url = make_url(value)
+    if url.drivername in ("postgres", "postgresql"):
+        url = url.set(drivername="postgresql+psycopg")
+    if url.drivername != "postgresql+psycopg":
+        raise ValueError("DATABASE_URL must be a PostgreSQL connection URL.")
+    return url
+
+
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://localhost/url_shortener")
+engine = create_engine(postgres_url(DATABASE_URL), pool_pre_ping=True)
 
 
 def get_db():
