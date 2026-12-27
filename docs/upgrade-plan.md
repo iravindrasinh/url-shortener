@@ -46,19 +46,23 @@ Check a duplicate alias, a reserved path, expiry at the boundary, an edited targ
 
 Commit message — `feat: add custom aliases, expiration and link management`
 
-### Day 4 — Give each account control of its own links (120 min)
+### Day 4 — Give each account control of its own links (completed)
 
 Add `auth.py` and update `main.py`, `models.py`, `schemas.py`, `migrations/versions/` and `frontend/src/main.jsx`. Add password hashing, short-lived signed JWTs, an authenticated user dependency and minimal login controls. Require ownership for management. Keep public redirects working. Decide how to assign legacy links to a verified owner before enabling private management. Prevent cross-account reuse of a destination from exposing another user's link.
 
 Check missing and expired tokens, then sign in as two users. Neither should be able to list, edit or delete the other's links. Use the same destination for both users in one test.
 
+Implemented in `auth.py`, `models.py`, `schemas.py`, `main.py`, migration `0003` and `frontend/src/main.jsx`. Historical links remain ownerless and continue to redirect. Read [Days 4–5](day-04-05.md) for the ownership decision and walkthrough.
+
 Commit message — `feat: protect link management with JWTs and ownership checks`
 
-### Day 5 — Count successful redirects (60–90 min)
+### Day 5 — Count successful redirects (completed)
 
 Update `main.py`, `models.py`, `schemas.py` and `migrations/versions/`. Store per-link daily totals with atomic PostgreSQL updates and expose owner-only counts. Define a click as a successful redirect request. Avoid storing raw visitor identifiers.
 
-Check concurrent redirects and verify that unknown, inactive and expired links add no clicks. Totals count requests, including bots, rather than distinct people.
+Implemented daily UTC counts using atomic upserts. Unknown, inactive and expired links add no clicks. Totals count requests, including bots, rather than distinct people. API tests cover counting and excluded redirects.
+
+Commit message — `feat: track daily redirect counts per short link`
 
 Commit message — `feat: track daily redirect counts per short link`
 

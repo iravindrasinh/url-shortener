@@ -46,6 +46,9 @@ class MigrationTests(unittest.TestCase):
         self.addCleanup(engine_patch.stop)
         self.config = Config("alembic.ini")
         command.upgrade(self.config, "head")
+        self.env_patch = patch.dict(os.environ, {"JWT_SECRET": "migration-tests-only-secret-with-32-characters"})
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
 
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -63,8 +66,20 @@ class MigrationTests(unittest.TestCase):
             response = client.get("/legacy")
             self.assertEqual(response.status_code, 307)
             self.assertEqual(response.headers["location"], "https://example.org/old")
-            created = client.post("/shorten", json={"original_url": "https://example.org/new"})
+            token = client.post("/auth/register", json={
+                "email": "migration@example.org", "password": "migration-test-password"
+            }).json()["access_token"]
+            created = client.post(
+                "/shorten",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"original_url": "https://example.org/new"},
+            )
             self.assertEqual(created.status_code, 200)
+            code = created.json()["short_code"]
+            self.assertEqual(client.get(f"/{code}").status_code, 307)
+            self.assertEqual(client.get(f"/{code}").status_code, 307)
+            totals = client.get(f"/analytics/{code}", headers={"Authorization": f"Bearer {token}"})
+            self.assertEqual(totals.json()["total_clicks"], 2)
         with self.engine.connect() as conn:
             ids = conn.scalars(select(URL.id).order_by(URL.id)).all()
             self.assertEqual(ids, [17, 18])

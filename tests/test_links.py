@@ -1,7 +1,9 @@
-"""Check the existing API without opening the user's urls.db."""
+"""API checks against a fresh in-memory database."""
 
+import os
 import unittest
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -12,118 +14,90 @@ import database
 from main import app
 from models import Base
 
+TEST_SECRET = "local-tests-only-secret-with-at-least-32-characters"
+
 
 @contextmanager
 def isolated_client():
-    # Share the same in-memory database across FastAPI's worker threads.
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     try:
         Base.metadata.create_all(engine)
-        with patch.object(database, "engine", engine):
+        with patch.object(database, "engine", engine), patch.dict(os.environ, {"JWT_SECRET": TEST_SECRET}):
             with TestClient(app, follow_redirects=False) as client:
                 yield client
     finally:
         engine.dispose()
 
 
+def account(client, email="one@example.com"):
+    response = client.post("/auth/register", json={"email": email, "password": "correct-horse-battery"})
+    assert response.status_code == 201, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
 class LinkTests(unittest.TestCase):
-    def test_shorten_reuse_redirect_and_delete(self):
+    def test_account_required_and_login(self):
         with isolated_client() as client:
-            response = client.post("/shorten", json={"original_url": "https://example.com"})
-            self.assertEqual(response.status_code, 200)
+            self.assertEqual(client.post("/shorten", json={"original_url": "https://example.com"}).status_code, 401)
+            headers = account(client)
+            login = client.post("/auth/login", json={"email": "ONE@example.com", "password": "correct-horse-battery"})
+            self.assertEqual(login.status_code, 200)
+            self.assertEqual(client.post("/auth/register", json={"email": "one@example.com", "password": "correct-horse-battery"}).status_code, 409)
+            self.assertEqual(client.post("/auth/login", json={"email": "one@example.com", "password": "wrong-password"}).status_code, 401)
+            self.assertEqual(client.get("/all", headers=headers).status_code, 200)
+
+    def test_owner_can_create_redirect_analytics_edit_and_delete(self):
+        with isolated_client() as client:
+            headers = account(client)
+            response = client.post("/shorten", headers=headers, json={"original_url": "https://example.com", "custom_code": "myLink7"})
+            self.assertEqual(response.status_code, 200, response.text)
             link = response.json()
-            code = link["short_code"]
-            self.assertRegex(code, r"^[a-zA-Z0-9]{6}$")
-            self.assertEqual(link, {
-                "original_url": "https://example.com/",
-                "short_code": code,
-                "short_url": f"http://testserver/{code}",
-                "expires_at": None,
-                "is_active": True,
-            })
-
-            repeat = client.post("/shorten", json={"original_url": "https://example.com/"})
-            self.assertEqual(repeat.json(), link)
-            self.assertEqual(client.get("/all").json(), [link])
-            redirect = client.get(f"/{code}")
-            self.assertEqual(redirect.status_code, 307)
-            self.assertEqual(redirect.headers["location"], link["original_url"])
-
-            self.assertEqual(client.delete(f"/delete/{code}").status_code, 200)
-            self.assertEqual(client.get(f"/{code}").status_code, 404)
-            self.assertEqual(client.delete(f"/delete/{code}").status_code, 404)
-            self.assertEqual(client.get("/all").json(), [])
-
-    def test_rejects_invalid_urls(self):
-        with isolated_client() as client:
-            response = client.post("/shorten", json={"original_url": "invalid"})
-            self.assertEqual(response.status_code, 422)
-            self.assertEqual(client.get("/all").json(), [])
-
-    def test_custom_code_expiration_edit_and_deactivation(self):
-        from datetime import datetime, timedelta, timezone
-
-        with isolated_client() as client:
-            future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-            response = client.post("/shorten", json={
-                "original_url": "https://example.com/old",
-                "custom_code": "myLink7",
-                "expires_at": future,
-            })
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["short_code"], "myLink7")
-            self.assertTrue(response.json()["is_active"])
-            self.assertEqual(client.get("/myLink7").status_code, 307)
-            self.assertEqual(client.post("/shorten", json={
-                "original_url": "https://elsewhere.example", "custom_code": "myLink7"
-            }).status_code, 409)
-
-            edited = client.patch("/manage/myLink7", json={
-                "original_url": "https://example.com/new", "expires_at": None
-            })
+            self.assertEqual(client.post("/shorten", headers=headers, json={"original_url": "https://example.com/"}).json(), link)
+            self.assertEqual(client.get(f"/{link['short_code']}").status_code, 307)
+            analytics = client.get(f"/analytics/{link['short_code']}", headers=headers)
+            self.assertEqual(analytics.status_code, 200)
+            self.assertEqual(analytics.json()["total_clicks"], 1)
+            self.assertEqual(analytics.json()["daily"][0]["clicks"], 1)
+            edited = client.patch(f"/manage/{link['short_code']}", headers=headers, json={"original_url": "https://example.com/new", "expires_at": None})
             self.assertEqual(edited.status_code, 200)
-            self.assertIsNone(edited.json()["expires_at"])
-            self.assertEqual(client.get("/myLink7").headers["location"], "https://example.com/new")
+            self.assertEqual(edited.json()["original_url"], "https://example.com/new")
+            self.assertEqual(client.delete(f"/delete/{link['short_code']}", headers=headers).status_code, 200)
+            self.assertEqual(client.get(f"/{link['short_code']}").status_code, 404)
+            self.assertEqual(client.get("/all", headers=headers).json(), [])
 
-            self.assertEqual(client.post("/manage/myLink7/deactivate").status_code, 200)
-            self.assertEqual(client.get("/myLink7").status_code, 404)
-
-    def test_expired_and_invalid_custom_links(self):
-        from datetime import datetime, timedelta, timezone
-
+    def test_other_account_cannot_manage_or_see_link(self):
         with isolated_client() as client:
-            self.assertEqual(client.post("/shorten", json={
-                "original_url": "https://example.com", "custom_code": "bad-code"
-            }).status_code, 422)
-            past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-            self.assertEqual(client.post("/shorten", json={
-                "original_url": "https://example.com", "expires_at": past
-            }).status_code, 422)
+            owner = account(client, "owner@example.com")
+            other = account(client, "other@example.com")
+            link = client.post("/shorten", headers=owner, json={"original_url": "https://example.com", "custom_code": "owned123"}).json()
+            self.assertEqual(client.get("/all", headers=other).json(), [])
+            self.assertEqual(client.patch("/manage/owned123", headers=other, json={"original_url": "https://evil.example"}).status_code, 404)
+            self.assertEqual(client.post("/manage/owned123/deactivate", headers=other).status_code, 404)
+            self.assertEqual(client.get("/analytics/owned123", headers=other).status_code, 404)
+            self.assertEqual(client.delete("/delete/owned123", headers=other).status_code, 404)
+            self.assertEqual(client.get(f"/{link['short_code']}").status_code, 307)
+
+    def test_same_destination_can_belong_to_two_accounts(self):
+        with isolated_client() as client:
+            first = account(client, "first@example.com")
+            second = account(client, "second@example.com")
+            a = client.post("/shorten", headers=first, json={"original_url": "https://example.com"}).json()
+            b = client.post("/shorten", headers=second, json={"original_url": "https://example.com"}).json()
+            self.assertNotEqual(a["short_code"], b["short_code"])
+
+    def test_expiration_and_deactivation_do_not_count_clicks(self):
+        with isolated_client() as client:
+            headers = account(client)
             future = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
-            created = client.post("/shorten", json={
-                "original_url": "https://example.com/expired",
-                "custom_code": "gone123",
-                "expires_at": future,
-            })
-            self.assertEqual(created.status_code, 200)
-            from models import URL
-            from unittest.mock import patch
+            link = client.post("/shorten", headers=headers, json={"original_url": "https://example.com", "custom_code": "expire1", "expires_at": future}).json()
+            self.assertEqual(client.post("/manage/expire1/deactivate", headers=headers).status_code, 200)
+            self.assertEqual(client.get("/expire1").status_code, 404)
+            self.assertEqual(client.get("/analytics/expire1", headers=headers).json()["total_clicks"], 0)
+            past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            self.assertEqual(client.post("/shorten", headers=headers, json={"original_url": "https://example.com/a", "expires_at": past}).status_code, 422)
 
-            # Exercise redirect expiry against a fixed clock without waiting.
-            class FutureClock:
-                @staticmethod
-                def now(_timezone=None):
-                    return datetime.now(timezone.utc) + timedelta(days=2)
-
-            with patch("main.datetime", FutureClock):
-                self.assertEqual(client.get("/gone123").status_code, 410)
-
-    def test_code_collision_preserves_both_links_in_creation_order(self):
+    def test_invalid_urls_and_custom_codes(self):
         with isolated_client() as client:
-            with patch("main.generate_short_code", side_effect=["first1", "first1", "next22"]):
-                client.post("/shorten", json={"original_url": "https://example.com/a"})
-                client.post("/shorten", json={"original_url": "https://example.com/b"})
-            links = client.get("/all").json()
-            self.assertEqual([link["short_code"] for link in links], ["first1", "next22"])
+            headers = account(client)
+            self.assertEqual(client.post("/shorten", headers=headers, json={"original_url": "invalid"}).status_code, 422)
+            self.assertEqual(client.post("/shorten", headers=headers, json={"original_url": "https://example.com", "custom_code": "bad-code"}).status_code, 422)

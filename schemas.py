@@ -55,3 +55,37 @@ class URLResponse(BaseModel):
     short_url: str
     expires_at: datetime | None = None
     is_active: bool
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=12, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value):
+        value = value.strip().lower()
+        if "@" not in value or value.startswith("@") or value.endswith("@"):
+            raise ValueError("Enter a valid email address.")
+        return value
+
+
+class LoginRequest(RegisterRequest):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class ClickDay(BaseModel):
+    date: str
+    clicks: int
+
+
+class AnalyticsResponse(BaseModel):
+    short_code: str
+    total_clicks: int
+    daily: list[ClickDay]
