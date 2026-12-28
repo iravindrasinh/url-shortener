@@ -2,12 +2,15 @@
 
 import secrets
 import string
+import os
+from io import BytesIO
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -16,7 +19,8 @@ from sqlalchemy.orm import Session
 
 import auth
 import database
-from models import Click, URL, User
+from models import Click, Folder, Tag, URL, User
+from rate_limit import check_limit, client_address
 from schemas import (
     AnalyticsResponse,
     LoginRequest,
@@ -30,10 +34,13 @@ from schemas import (
 CODE_ALPHABET = string.ascii_letters + string.digits
 FRONTEND_BUILD = Path(__file__).resolve().parent / "frontend" / "dist"
 app = FastAPI(title="URL Shortener API", openapi_url=None)
+allowed_hosts = [item.strip() for item in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,testserver").split(",") if item.strip()]
+allowed_origins = [item.strip() for item in os.getenv("CORS_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if item.strip()]
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -59,17 +66,42 @@ def generate_short_code(length: int = 6) -> str:
 
 
 def url_response(url: URL, request: Request) -> URLResponse:
+    public_base = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
     return URLResponse(
         original_url=url.original_url,
         short_code=url.short_code,
-        short_url=str(request.url_for("redirect_to_original", short_code=url.short_code)),
+        short_url=f"{public_base}/{url.short_code}" if public_base else str(request.url_for("redirect_to_original", short_code=url.short_code)),
         expires_at=url.expires_at,
         is_active=url.is_active,
+        folder=url.folder.name if url.folder else None,
+        tags=[tag.name for tag in url.tags],
     )
 
 
+def apply_organization(db: Session, url: URL, user: User, folder_name: str | None, tag_names: list[str] | None):
+    if folder_name is not None:
+        name = folder_name.strip() if folder_name else None
+        folder = db.query(Folder).filter_by(user_id=user.id, name=name).first() if name else None
+        if name and folder is None:
+            folder = Folder(user_id=user.id, name=name)
+            db.add(folder)
+            db.flush()
+        url.folder = folder
+    if tag_names is not None:
+        tags = []
+        for name in dict.fromkeys(item.strip().lower() for item in tag_names if item.strip()):
+            tag = db.query(Tag).filter_by(user_id=user.id, name=name).first()
+            if tag is None:
+                tag = Tag(user_id=user.id, name=name)
+                db.add(tag)
+                db.flush()
+            tags.append(tag)
+        url.tags = tags
+
+
 @app.post("/auth/register", response_model=TokenResponse, status_code=201)
-def register(payload: RegisterRequest, db: Session = Depends(database.get_db)):
+def register(payload: RegisterRequest, request: Request, db: Session = Depends(database.get_db)):
+    check_limit(db, "auth", client_address(request), 10, 600)
     user = User(email=payload.email, password_hash=auth.hash_password(payload.password))
     db.add(user)
     try:
@@ -81,7 +113,8 @@ def register(payload: RegisterRequest, db: Session = Depends(database.get_db)):
 
 
 @app.post("/auth/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(database.get_db)):
+def login(payload: LoginRequest, request: Request, db: Session = Depends(database.get_db)):
+    check_limit(db, "auth", client_address(request), 10, 600)
     user = db.query(User).filter_by(email=payload.email).first()
     if user is None or not auth.verify_password(payload.password, user.password_hash):
         raise HTTPException(401, "Email or password is incorrect.")
@@ -95,6 +128,7 @@ def create_short_url(
     db: Session = Depends(database.get_db),
     user: User = Depends(auth.current_user),
 ):
+    check_limit(db, "shorten", str(user.id), 30, 60)
     original_url = str(payload.original_url)
     if payload.custom_code:
         if db.query(URL).filter_by(short_code=payload.custom_code).first():
@@ -105,6 +139,7 @@ def create_short_url(
             short_code=payload.custom_code,
             expires_at=payload.expires_at,
         )
+        apply_organization(db, url, user, payload.folder, payload.tags)
         db.add(url)
         try:
             db.commit()
@@ -119,6 +154,7 @@ def create_short_url(
         return url_response(existing, request)
     for _ in range(5):
         url = URL(user_id=user.id, original_url=original_url, short_code=generate_short_code(), expires_at=payload.expires_at)
+        apply_organization(db, url, user, payload.folder, payload.tags)
         db.add(url)
         try:
             db.commit()
@@ -134,11 +170,37 @@ def create_short_url(
 @app.get("/all", response_model=list[URLResponse])
 def get_all_urls(
     request: Request,
+    search: str | None = None,
+    folder: str | None = None,
+    tag: str | None = None,
+    active: bool | None = None,
+    offset: int = 0,
+    limit: int = 100,
     db: Session = Depends(database.get_db),
     user: User = Depends(auth.current_user),
 ):
-    urls = db.query(URL).filter_by(user_id=user.id).order_by(URL.id).all()
+    query = db.query(URL).filter_by(user_id=user.id)
+    if search:
+        pattern = f"%{search.strip()}%"
+        query = query.filter(URL.original_url.ilike(pattern) | URL.short_code.ilike(pattern))
+    if folder:
+        query = query.join(Folder).filter(Folder.user_id == user.id, Folder.name == folder)
+    if tag:
+        query = query.join(URL.tags).filter(Tag.user_id == user.id, Tag.name == tag.strip().lower())
+    if active is not None:
+        query = query.filter(URL.is_active.is_(active))
+    urls = query.order_by(URL.id.desc()).offset(max(offset, 0)).limit(min(max(limit, 1), 100)).all()
     return [url_response(url, request) for url in urls]
+
+
+@app.get("/folders")
+def list_folders(db: Session = Depends(database.get_db), user: User = Depends(auth.current_user)):
+    return [folder.name for folder in db.query(Folder).filter_by(user_id=user.id).order_by(Folder.name)]
+
+
+@app.get("/tags")
+def list_tags(db: Session = Depends(database.get_db), user: User = Depends(auth.current_user)):
+    return [tag.name for tag in db.query(Tag).filter_by(user_id=user.id).order_by(Tag.name)]
 
 
 @app.patch("/manage/{short_code}", response_model=URLResponse)
@@ -156,6 +218,10 @@ def edit_url(
         url.original_url = str(payload.original_url)
     if "expires_at" in payload.model_fields_set:
         url.expires_at = payload.expires_at
+    if "folder" in payload.model_fields_set:
+        apply_organization(db, url, user, payload.folder, None)
+    if "tags" in payload.model_fields_set:
+        apply_organization(db, url, user, None, payload.tags)
     db.commit()
     return url_response(url, request)
 
@@ -189,6 +255,24 @@ def analytics(
         total_clicks=sum(row.count for row in rows),
         daily=[{"date": row.click_date.isoformat(), "clicks": row.count} for row in rows],
     )
+
+
+@app.get("/qr/{short_code}.png")
+def qr_code(
+    short_code: str,
+    db: Session = Depends(database.get_db),
+    user: User = Depends(auth.current_user),
+):
+    import qrcode
+
+    url = db.query(URL).filter_by(short_code=short_code, user_id=user.id).first()
+    if url is None:
+        raise HTTPException(404, "URL Not Found")
+    public_base = os.getenv("PUBLIC_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    image = qrcode.make(f"{public_base}/{url.short_code}")
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return Response(output.getvalue(), media_type="image/png", headers={"Cache-Control": "private, max-age=300"})
 
 
 @app.delete("/delete/{short_code}")

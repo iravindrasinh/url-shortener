@@ -11,6 +11,8 @@ class URLRequest(BaseModel):
     original_url: HttpUrl
     custom_code: str | None = Field(default=None, min_length=3, max_length=32)
     expires_at: datetime | None = None
+    folder: str | None = Field(default=None, max_length=60)
+    tags: list[str] = Field(default_factory=list, max_length=10)
 
     @field_validator("custom_code")
     @classmethod
@@ -30,12 +32,27 @@ class URLRequest(BaseModel):
                 raise ValueError("Expiration must be in the future.")
         return value
 
+    @field_validator("folder")
+    @classmethod
+    def clean_folder(cls, value):
+        return value.strip() if value and value.strip() else None
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, values):
+        result = [item.strip().lower() for item in values if item.strip()]
+        if len(set(result)) != len(result) or any(len(item) > 40 for item in result):
+            raise ValueError("Tags must be unique and no longer than 40 characters.")
+        return result
+
 
 class URLEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     original_url: HttpUrl | None = None
     expires_at: datetime | None = None
+    folder: str | None = Field(default=None, max_length=60)
+    tags: list[str] | None = Field(default=None, max_length=10)
 
     @field_validator("expires_at")
     @classmethod
@@ -48,6 +65,21 @@ class URLEdit(BaseModel):
                 raise ValueError("Expiration must be in the future.")
         return value
 
+    @field_validator("folder")
+    @classmethod
+    def clean_folder(cls, value):
+        return value.strip() if value and value.strip() else None
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, values):
+        if values is None:
+            return values
+        result = [item.strip().lower() for item in values if item.strip()]
+        if len(set(result)) != len(result) or any(len(item) > 40 for item in result):
+            raise ValueError("Tags must be unique and no longer than 40 characters.")
+        return result
+
 
 class URLResponse(BaseModel):
     original_url: str
@@ -55,6 +87,8 @@ class URLResponse(BaseModel):
     short_url: str
     expires_at: datetime | None = None
     is_active: bool
+    folder: str | None = None
+    tags: list[str] = Field(default_factory=list)
 
 
 class RegisterRequest(BaseModel):

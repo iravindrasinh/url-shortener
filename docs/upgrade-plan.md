@@ -64,43 +64,45 @@ Implemented daily UTC counts using atomic upserts. Unknown, inactive and expired
 
 Commit message — `feat: track daily redirect counts per short link`
 
-Commit message — `feat: track daily redirect counts per short link`
-
-### Day 6 — Organize, find and share links (120 min)
+### Day 6 — Organize, find and share links (completed)
 
 Update `main.py`, `models.py`, `schemas.py`, `requirements.txt` and `migrations/versions/`. Generate QR images from the short URL. Start with one folder per link, reusable tags, search and paginated status filters. Keep the existing list response compatible while React transitions to the new query.
 
 Scan one QR code, filter a mixed list and check that another user's tags, folders and search results stay private. Inspect indexes for the owner and filter queries.
 
+Implemented in migration `0004`, the organization models, filtered `GET /all`, the owner-only PNG QR route and the React dashboard. The response remains backward-compatible and adds optional folder/tag fields. See [Days 6–10](day-06-10.md).
+
 Commit message — `feat: add QR downloads, folders, tags and link filters`
 
-### Day 7 — Limit abuse without Redis (90–120 min)
+### Day 7 — Limit abuse without Redis (completed)
 
 Add `rate_limit.py` and update `main.py`, `models.py` and `migrations/versions/`. Use atomic PostgreSQL counters per time window for login and link creation. Bound expired counter storage. Limit trusted hosts and CORS, and generate public links from the configured deployment origin.
 
-Check that excess requests return 429 with a retry interval, counters reset, users do not share a quota unintentionally and totals remain consistent across workers.
+Implemented in `rate_limit.py` and migration `0005`: shared PostgreSQL fixed-window counters, 10 auth attempts per source IP per 10 minutes, and 30 creates per account per minute. Excess requests return 429 with `Retry-After`; old windows are pruned on incoming rate-limited requests. Trusted hosts, CORS and an optional public origin are configurable. Proxy-provided client IP headers are not trusted.
 
 Commit message — `feat: enforce PostgreSQL rate limits and trusted link origins`
 
-### Day 8 — Connect the React interface (120 min)
+### Day 8 — Connect the React interface (completed)
 
 Extend `frontend/src/main.jsx` and `frontend/src/style.css`. Extract shared requests to `frontend/src/api.js` as they grow. Connect link controls, search, folders, tags, QR downloads and a small analytics view. Preserve copy feedback, errors and mobile layout. Prioritize the complete flow over additional charts.
 
-Run the Vite build. In a desktop and narrow browser view, sign in, shorten, copy, edit, find and deactivate a test link. Check empty and error states.
+The dashboard now covers create, copy, edit destination, delete, deactivate, analytics, QR download, search, folder/tag/status filters and pagination. Vite production build passes.
 
 Commit message — `feat: manage and inspect short links in the React dashboard`
 
-### Day 9 — Test the full stack and automate checks (120 min)
+### Day 9 — Test the full stack and automate checks (completed in code)
 
 Expand `tests/`, add `Dockerfile`, `.dockerignore`, `compose.yaml` and `.github/workflows/ci.yml`. Run migrations on a clean PostgreSQL test service. Run backend tests and a locked frontend build in GitHub Actions. Build the app image and start it with a persistent PostgreSQL volume.
 
-Check a fresh startup, migrations, ownership, expiry, concurrent requests, rate limits and persistence after restart. Keep secrets and local databases out of the build context.
+GitHub Actions checks migrations and PostgreSQL tests, builds React, then builds the Docker image. Docker Compose includes a persistent database volume and startup migrations. The local Docker Desktop Linux engine is stopped in this environment, so image startup still needs a Docker daemon to verify.
 
 Commit message — `ci: test URL Shortener against PostgreSQL and build the Docker app`
 
-### Day 10 — Document and verify a release (90–120 min)
+### Day 10 — Document and verify a release (completed)
 
 Finish `README.md`, `.env.example` and the deployment configuration for the selected host. Document environment variables, backups, migrations and rollback. A live deployment depends on a hosting account, database access and a confirmed target. Check HTTPS and smoke-test one disposable link after release. If hosting access is unavailable, record the outstanding deployment step.
+
+Added [README](../README.md), `.env.example`, Compose configuration and release settings. Local setup, backups, secrets, migration checks and deployment settings are documented. A public hosting provider and HTTPS domain have not been selected or configured.
 
 Commit message — `docs: document setup, deployment and release verification`
 

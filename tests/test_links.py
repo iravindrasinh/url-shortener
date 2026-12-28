@@ -85,6 +85,43 @@ class LinkTests(unittest.TestCase):
             b = client.post("/shorten", headers=second, json={"original_url": "https://example.com"}).json()
             self.assertNotEqual(a["short_code"], b["short_code"])
 
+    def test_folders_tags_search_filters_and_qr(self):
+        with isolated_client() as client:
+            owner = account(client, "organize@example.com")
+            other = account(client, "separate@example.com")
+            first = client.post("/shorten", headers=owner, json={
+                "original_url": "https://example.com/launch", "custom_code": "launch1",
+                "folder": "Campaigns", "tags": ["News", "Work"],
+            })
+            self.assertEqual(first.status_code, 200, first.text)
+            client.post("/shorten", headers=owner, json={
+                "original_url": "https://example.com/notes", "custom_code": "notes22", "folder": "Personal", "tags": ["work"],
+            })
+            client.post("/shorten", headers=other, json={
+                "original_url": "https://example.com/private", "custom_code": "private1", "folder": "Campaigns", "tags": ["news"],
+            })
+            self.assertEqual([row["short_code"] for row in client.get("/all?folder=Campaigns&tag=news", headers=owner).json()], ["launch1"])
+            self.assertEqual([row["short_code"] for row in client.get("/all?search=notes", headers=owner).json()], ["notes22"])
+            self.assertEqual(client.get("/folders", headers=owner).json(), ["Campaigns", "Personal"])
+            self.assertEqual(client.get("/tags", headers=owner).json(), ["news", "work"])
+            self.assertEqual(client.get("/folders", headers=other).json(), ["Campaigns"])
+            qr = client.get("/qr/launch1.png", headers=owner)
+            self.assertEqual(qr.status_code, 200)
+            self.assertEqual(qr.headers["content-type"], "image/png")
+            self.assertTrue(qr.content.startswith(b"\x89PNG"))
+            self.assertEqual(client.get("/qr/launch1.png", headers=other).status_code, 404)
+
+    def test_auth_rate_limit_returns_retry_after(self):
+        with isolated_client() as client:
+            headers = account(client, "limited@example.com")
+            self.assertTrue(headers["Authorization"].startswith("Bearer "))
+            for _ in range(9):
+                response = client.post("/auth/login", json={"email": "limited@example.com", "password": "correct-horse-battery"})
+                self.assertEqual(response.status_code, 200)
+            limited = client.post("/auth/login", json={"email": "limited@example.com", "password": "correct-horse-battery"})
+            self.assertEqual(limited.status_code, 429)
+            self.assertGreater(int(limited.headers["retry-after"]), 0)
+
     def test_expiration_and_deactivation_do_not_count_clicks(self):
         with isolated_client() as client:
             headers = account(client)

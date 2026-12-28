@@ -1,0 +1,14 @@
+.git
+.env
+.env/
+.env.*
+!.env.example
+.venv
+.env/Scripts
+__pycache__
+*.py[cod]
+frontend/node_modules
+frontend/dist
+urls.db*
+backups
+.pytest_cache

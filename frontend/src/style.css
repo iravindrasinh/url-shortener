@@ -8,6 +8,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; }
 main { max-width: 44rem; margin: 0 auto; padding: 4.5rem 1.25rem 2rem; }
+header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 h1, h2, p, ul { margin: 0; }
 h1 { display: flex; align-items: center; gap: .75rem; font-size: 2.25rem; letter-spacing: -.045em; }
 h2 { margin-bottom: .75rem; font-size: 1.25rem; letter-spacing: -.025em; }
@@ -43,10 +44,12 @@ form, ul, .empty {
   background: white;
 }
 form { padding: 1.5rem; }
+form h2 { margin-bottom: 1rem; }
 label, .result strong { display: block; margin-bottom: .45rem; font-size: .94rem; font-weight: 600; }
 .input-row, .result-row { display: flex; align-items: center; gap: .65rem; }
-input, button { font: inherit; border: 1px solid #b8c3d1; border-radius: .4rem; }
+input, select, button { font: inherit; border: 1px solid #b8c3d1; border-radius: .4rem; }
 input { width: 100%; min-width: 0; padding: .65rem .8rem; color: inherit; }
+select { min-width: 0; padding: .65rem .55rem; background: white; color: inherit; }
 input::placeholder { color: #657185; }
 button { padding: .45rem .85rem; background: white; color: inherit; cursor: pointer; }
 button:hover { background: #f0f3f8; }
@@ -62,20 +65,52 @@ button:disabled { opacity: .65; cursor: wait; }
 
 section { margin-top: 2.25rem; }
 ul { padding: 0; list-style: none; }
-li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; }
+li { padding: 1rem 1.25rem; }
 li + li { border-top: 1px solid #e3e7ed; }
-li > div { min-width: 0; }
+.link-details { min-width: 0; }
+.short-line, .section-heading { display: flex; align-items: center; justify-content: space-between; gap: .7rem; }
+.short-line a { min-width: 0; }
 .original { margin-top: .2rem; color: #526074; font-size: .9rem; overflow-wrap: anywhere; }
 .remove { padding: .35rem .65rem; font-size: .9rem; }
 .remove:hover { border-color: #b96467; color: #922d33; }
 .empty, .muted { color: #526074; }
 .empty { padding: 1.3rem; }
+.account-card { max-width: 32rem; margin-left: auto; margin-right: auto; }
+.account-card .muted { margin: -.25rem 0 1rem; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; margin: 1rem 0; }
+.form-grid label { margin-top: .15rem; }
+.form-grid .muted { font-size: .8rem; font-weight: 400; }
+.form-grid input { font-size: .92rem; }
+.create-form > .primary { margin-top: .2rem; }
+.saved-section { margin-top: 2rem; }
+.section-heading { margin-bottom: 1rem; }
+.section-heading .muted { margin-top: .15rem; font-size: .9rem; }
+.count { min-width: 2rem; padding: .2rem .55rem; border-radius: 1rem; background: #e8edf8; color: #24499f; text-align: center; font-weight: 600; }
+.filters { display: grid; grid-template-columns: 1.5fr 1fr 1fr 1fr; gap: .5rem; margin-bottom: .8rem; }
+.filters input, .filters select { font-size: .88rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
+.chip { padding: .12rem .48rem; border-radius: 1rem; background: #edf0f4; color: #455367; font-size: .78rem; }
+.folder-chip { background: #e9eefb; color: #284a9a; }
+.active-chip { background: #e6f5ec; color: #21673a; }
+.inactive-chip { background: #fae9e9; color: #8b3033; }
+.actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .7rem; }
+.actions button { padding: .3rem .55rem; font-size: .82rem; }
+.analytics { margin-top: .6rem; color: #455367; font-size: .88rem; }
+.notice { margin-top: .75rem; color: #21673a; }
+.qr-preview { position: fixed; right: 1rem; bottom: 1rem; display: grid; gap: .6rem; width: 14rem; padding: 1rem; border: 1px solid #d6dde6; border-radius: .65rem; background: white; box-shadow: 0 8px 28px #17243b25; }
+.qr-preview > div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.qr-preview img { width: 100%; image-rendering: pixelated; }
+.inactive { background: #fafbfd; }
 
 @media (max-width: 32rem) {
   main { padding-top: 2.5rem; }
+  header { align-items: center; }
   h1 { font-size: 1.85rem; }
   form { padding: 1rem; }
   .input-row { flex-direction: column; align-items: stretch; }
   .result-row { align-items: flex-start; flex-direction: column; }
   li { padding: 1rem; }
+  .form-grid, .filters { grid-template-columns: 1fr; }
+  .short-line { align-items: flex-start; }
+  .qr-preview { left: 1rem; right: 1rem; width: auto; }
 }
